@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>हमारी आवाज़, हमारे अधिकार — MGNREGA</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;600;800&display=swap');
+    body { font-family: "Inter", system-ui, -apple-system, sans-serif; background: #f7fafc; }
+    .kpi-number { font-size: 2.4rem; font-weight: 800; }
+    /* low literacy: larger clickable areas */
+    button { min-height: 48px; }
+  </style>
+</head>
+<body class="p-4">
+  <div class="max-w-4xl mx-auto">
+
+    <header class="mb-4">
+      <h1 class="text-3xl font-extrabold text-blue-800">हमारी आवाज़, हमारे अधिकार</h1>
+      <p class="text-lg text-gray-700">MGNREGA — अपने जिले की स्थिति समझिए (सरल भाषा और बड़़े अक्षर)</p>
+    </header>
+
+    <section class="bg-white p-4 rounded-lg shadow mb-4">
+      <div class="flex gap-2 items-center">
+        <button id="detect-btn" class="flex-1 bg-indigo-600 text-white px-4 rounded font-semibold">मेरे जिले का पता करें (Detect)</button>
+        <button id="refresh-btn" class="bg-gray-200 px-4 rounded">Refresh</button>
+      </div>
+
+      <div class="mt-3">
+        <label class="block text-sm font-semibold mb-1">या — अपने जिले का चयन करें:</label>
+        <select id="district-select" class="w-full p-3 rounded border border-gray-300 text-lg"></select>
+      </div>
+      <div id="status" class="mt-3 text-sm text-gray-600"></div>
+    </section>
+
+    <section id="kpi-area" class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+      <!-- KPI cards populated by JS -->
+    </section>
+
+    <section class="bg-white p-4 rounded-lg shadow mb-4">
+      <h2 class="font-bold text-xl mb-2">पहले के महीनों की स्थिति (Work Days)</h2>
+      <div id="trend" class="flex gap-4 items-end h-48"></div>
+      <p class="mt-2 text-sm text-gray-600">लक्ष्य: 100 दिन काम</p>
+    </section>
+
+    <footer class="text-xs text-gray-500 mt-4">
+      Data: Government Open APIs (cached). App designed for accessibility & low literacy. If API unavailable, cached data or fallback used.
+    </footer>
+  </div>
+
+  <script>
+    // Helper display functions
+    const apiBase = '/api';
+    let stateData = {};
+    let selectedDistrict = null;
+
+    const statusEl = document.getElementById('status');
+    const selectEl = document.getElementById('district-select');
+    const detectBtn = document.getElementById('detect-btn');
+    const refreshBtn = document.getElementById('refresh-btn');
+
+    function showStatus(msg, tone='info') {
+      statusEl.textContent = msg;
+      statusEl.className = tone==='error' ? 'mt-3 text-sm text-red-700' : 'mt-3 text-sm text-gray-600';
+    }
+
+    async function loadAll() {
+      showStatus('डेटा लोड हो रहा है... (Loading data...)');
+      try {
+        const r = await fetch(apiBase + '/districts');
+        const data = await r.json();
+        stateData = data.data || {};
+        populateDropdown();
+        // pick default (try Gonda or first)
+        const defaultDistrict = 'Gonda';
+        selectedDistrict = stateData[defaultDistrict] ? defaultDistrict : Object.keys(stateData)[0];
+        selectEl.value = selectedDistrict;
+        renderSelected();
+        showStatus( data.source === 'mock' ? 'कॅश/मॉक डेटा दिखाया जा रहा है' : 'डेटा स्रोत: ' + data.source );
+      } catch (e) {
+        console.error(e);
+        showStatus('डेटा लाने में समस्या—डिफ़ॉल्ट दिखा रहे हैं। (Failed to load; using fallback)', 'error');
+        // fallback to mock embedded in frontend: we attempt to fetch single district endpoint for mock
+        // But if everything fails, keep UI empty.
+      }
+    }
+
+    function populateDropdown() {
+      selectEl.innerHTML = '';
+      const districts = Object.keys(stateData).sort();
+      districts.forEach(d => {
+        const opt = document.createElement('option');
+        opt.value = d;
+        opt.textContent = d;
+        selectEl.appendChild(opt);
+      });
+      selectEl.addEventListener('change', (e) => {
+        selectedDistrict = e.target.value;
+        renderSelected();
+      });
+    }
+
+    function renderKpiCard(title, bigText, smallText, colorClass) {
+      return `
+        <div class="p-4 rounded-lg shadow ${colorClass}">
+          <div class="text-sm font-semibold">${title}</div>
+          <div class="kpi-number mt-2">${bigText} <span class="text-base font-medium">${smallText}</span></div>
+        </div>
+      `;
+    }
+
+    function renderSelected() {
+      if (!selectedDistrict || !stateData[selectedDistrict]) {
+        showStatus('कृपया अपना जिला चुनें। (Please pick a district)', 'error');
+        return;
+      }
+      const d = stateData[selectedDistrict];
+      const kpiArea = document.getElementById('kpi-area');
+
+      // Status colors based on thresholds
+      const workDays = d.workDays || 0;
+      const timely = d.timelyPay || 0;
+      const reach = d.reach || 0;
+
+      const workGood = workDays >= 50 ? 'bg-green-50 border-green-200' : workDays >= 40 ? 'bg-yellow-50 border-yellow-200' : 'bg-red-50 border-red-200';
+      const payGood = timely >= 90 ? 'bg-green-50 border-green-200' : timely >= 80 ? 'bg-yellow-50 border-yellow-200' : 'bg-red-50 border-red-200';
+
+      kpiArea.innerHTML = '';
+      kpiArea.innerHTML += renderKpiCard('काम (Work Guarantee)', `${Math.round(workDays)}`, 'Days', workGood);
+      kpiArea.innerHTML += renderKpiCard('समय पर वेतन (Timely Pay)', `${Math.round(timely)}%`, '', payGood);
+      kpiArea.innerHTML += renderKpiCard('कवरेज (Households)', `${Math.round(reach/1000).toLocaleString()}K`, '', 'bg-blue-50 border-blue-200');
+
+      renderTrend(d.history || [], workDays);
+    }
+
+    function renderTrend(history, current) {
+      const container = document.getElementById('trend');
+      container.innerHTML = '';
+      // Use last 3 months + current
+      const list = (history || []).slice(-3);
+      list.forEach(item => {
+        const val = item.workDays || 0;
+        const bar = document.createElement('div');
+        const pct = Math.min(100, Math.round((val/100)*100));
+        bar.className = 'flex flex-col items-center';
+        bar.innerHTML = `
+          <div style="width:40px;height:160px;background:#e6e6e6;border-radius:8px;display:flex;align-items:flex-end;overflow:hidden">
+            <div style="width:100%;height:${pct}%;background:${val>=50 ? '#16a34a' : '#ef4444'}"></div>
+          </div>
+          <div style="margin-top:6px;font-size:12px">${item.date ? item.date.replace('-','/') : ''}</div>
+        `;
+        container.appendChild(bar);
+      });
+      // current
+      const curPct = Math.min(100, Math.round((current/100)*100));
+      const curBar = document.createElement('div');
+      curBar.className = 'flex flex-col items-center';
+      curBar.innerHTML = `
+        <div style="width:40px;height:160px;background:#e6e6e6;border-radius:8px;display:flex;align-items:flex-end;overflow:hidden">
+          <div style="width:100%;height:${curPct}%;background:${current>=50 ? '#0ea5a4' : '#ef4444'}"></div>
+        </div>
+        <div style="margin-top:6px;font-size:12px;color:#0ea5a4">अब (Now)</div>
+      `;
+      container.appendChild(curBar);
+    }
+
+    // Geolocation-based district heuristics (very simple): we fetch approximate lat/lon and map to a district bounding box map.
+    // For production: use a reverse-geocoding service (OsmNom, Mapbox, etc.). Here we do a minimal heuristic mapping for demo.
+    async function detectDistrict() {
+      if (!navigator.geolocation) {
+        showStatus('आपके ब्राउज़र में स्थान का समर्थन नहीं है। (Geolocation not supported)', 'error');
+        return;
+      }
+      showStatus('स्थान ढूँढा जा रहा है... (Locating...)');
+      navigator.geolocation.getCurrentPosition((pos) => {
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        // Very simplified mapping for demo (Uttar Pradesh approx lat range ~24-31)
+        let guessed = 'Lucknow';
+        if (lat < 26) guessed = 'Agra';
+        if (lat > 28 && lon > 80) guessed = 'Gonda';
+        if (lat > 25 && lon > 83) guessed = 'Varanasi';
+        if (!stateData[guessed]) guessed = Object.keys(stateData)[0];
+        selectedDistrict = guessed;
+        selectEl.value = guessed;
+        renderSelected();
+        showStatus('आपका जिला माना गया: ' + guessed + ' (guessed)');
+      }, (err) => {
+        console.error(err);
+        showStatus('स्थान अनुमति न मिली; कृपया मैन्युअल रूप से चुनें। (Permission denied)', 'error');
+      }, { timeout: 15000 });
+    }
+
+    // Wire up buttons
+    detectBtn.addEventListener('click', detectDistrict);
+    refreshBtn.addEventListener('click', () => {
+      showStatus('Refreshing data...');
+      fetch(apiBase + '/districts').then(r=>r.json()).then(d=>{
+        stateData = d.data || stateData;
+        populateDropdown();
+        showStatus('डेटा ताज़ा हो गया।');
+      }).catch(e=>{
+        showStatus('डेटा ताज़ा नहीं हुआ। (Failed)', 'error');
+      });
+    });
+
+    // Load initial data
+    loadAll();
+  </script>
+</body>
+</html>
